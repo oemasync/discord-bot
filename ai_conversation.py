@@ -94,9 +94,7 @@ class AIConversationHandler:
             return [history[0]] + history[-(max_messages - 1) :]
         return history
 
-    async def generate_response(
-        self, user_id: int, user_message: str, message_context=None
-    ) -> str:
+    async def generate_response(self, user_id: int, user_message: str) -> str:
         """Generate AI response for a user's message."""
         try:
             conversation_history = await self._get_conversation_history(user_id)
