@@ -19,7 +19,9 @@ CONTENT_PATTERN = re.compile(r'<span class="content">(.*?)</span>', re.DOTALL)
 HTML_TAG_PATTERN = re.compile(r"<[^>]+>")
 WHITESPACE_PATTERN = re.compile(r"\s+")
 VERSE_SPAN_PATTERN = re.compile(
-    r'<span class="verse v(\d+)"[^>]*>(.*?)(?=<span class="verse v|\Z)', re.DOTALL
+    r'<span class="verse v(\d+)"[^>]*>((?:(?!<span class="verse v).)*)'
+    r'(?=<span class="verse v|\Z)',
+    re.DOTALL,
 )
 LABEL_CONTENT_PATTERN = re.compile(
     r'<span class="label">(\d+)</span>.*?<span class="content">(.*?)</span>', re.DOTALL
@@ -77,9 +79,8 @@ class YouVersionClient:
             }
             # Apply rate limiting
             await self._rate_limiter.acquire()
-            response = await self._client.get(
-                self.VOTD_URL, headers=headers, timeout=10
-            )
+            async with asyncio.timeout(10):
+                response = await self._client.get(self.VOTD_URL, headers=headers)
 
             if response.status_code != 200:
                 raise ValueError(f"VOTD API request failed: {response.status_code}")
@@ -135,9 +136,10 @@ class YouVersionClient:
 
             # Apply rate limiting
             await self._rate_limiter.acquire()
-            response = await self._client.get(
-                self.BIBLE_CHAPTER_URL, headers=headers, params=params, timeout=10
-            )
+            async with asyncio.timeout(10):
+                response = await self._client.get(
+                    self.BIBLE_CHAPTER_URL, headers=headers, params=params
+                )
 
             if response.status_code != 200:
                 # Log the response for debugging
@@ -276,6 +278,61 @@ class YouVersionClient:
                 pass
         return 1  # Default to first verse
 
+    @staticmethod
+    def _clean_verse_text(text: str) -> str:
+        """Strip HTML tags and normalize whitespace in extracted verse text."""
+        cleaned = HTML_TAG_PATTERN.sub("", text)
+        cleaned = WHITESPACE_PATTERN.sub(" ", cleaned)
+        return cleaned.strip()
+
+    def _extract_from_verse_span(
+        self, content: str, verse_number: int
+    ) -> Optional[str]:
+        """Extract verse text from the verse-span pattern, if present."""
+        for match in VERSE_SPAN_PATTERN.finditer(content):
+            if int(match.group(1)) != verse_number:
+                continue
+
+            verse_content = match.group(2).strip()
+            content_matches = CONTENT_PATTERN.findall(verse_content)
+            if content_matches:
+                verse_text = self._clean_verse_text("".join(content_matches))
+                if verse_text:
+                    return verse_text
+            # The target verse was found but yielded no usable text;
+            # stop here, matching the previous break-on-match behavior.
+            break
+        return None
+
+    def _extract_from_label(
+        self, content: str, verse_number: int
+    ) -> Optional[str]:
+        """Extract verse text following the verse label, if present."""
+        for alt_match in LABEL_CONTENT_PATTERN.finditer(content):
+            if int(alt_match.group(1)) != verse_number:
+                continue
+
+            verse_text = self._clean_verse_text(alt_match.group(2).strip())
+            if verse_text:
+                return verse_text
+            break
+        return None
+
+    def _extract_from_fallback_span(
+        self, content: str, verse_number: int
+    ) -> Optional[str]:
+        """Extract verse text from the fallback verse-span pattern."""
+        for fallback_match in VERSE_SPAN_FALLBACK_PATTERN.finditer(content):
+            if int(fallback_match.group(1)) != verse_number:
+                continue
+
+            verse_content = fallback_match.group(2).strip()
+            verse_text = self._clean_verse_text(verse_content)
+            if verse_text:
+                return verse_text
+            break
+        return None
+
     def _extract_verse_text(
         self, chapter_data: Dict[str, Any], verse_number: int
     ) -> str:
@@ -283,58 +340,20 @@ class YouVersionClient:
         # The API returns verses embedded in HTML content under response.data
         content = chapter_data.get("response", {}).get("data", {}).get("content", "")
 
-        # Parse HTML to find the specific verse
-
-        # Look for the specific verse pattern in the HTML
-        # The structure is:
+        # Parse HTML to find the specific verse. The structure is:
         # <span class="verse v{number}" ...>
         #   <span class="label">{number}</span>
         #   <span class="content">text</span>...
         # </span>
         # Use a pattern that captures everything until the next verse starts
-        for match in VERSE_SPAN_PATTERN.finditer(content):
-            if int(match.group(1)) == verse_number:
-                verse_content = match.group(2).strip()
-
-                # Extract all content spans within the verse
-                content_matches = CONTENT_PATTERN.findall(verse_content)
-
-                if content_matches:
-                    # Combine all content spans
-                    verse_text = "".join(content_matches)
-                    # Clean up any remaining HTML tags and whitespace
-                    verse_text = HTML_TAG_PATTERN.sub("", verse_text)
-                    verse_text = WHITESPACE_PATTERN.sub(" ", verse_text)
-                    verse_text = verse_text.strip()
-
-                    if verse_text:
-                        return verse_text
-                break
-
-        # Alternative pattern: look for verse content after the label
-        for alt_match in LABEL_CONTENT_PATTERN.finditer(content):
-            if int(alt_match.group(1)) == verse_number:
-                verse_text = alt_match.group(2).strip()
-                verse_text = HTML_TAG_PATTERN.sub("", verse_text)
-                verse_text = WHITESPACE_PATTERN.sub(" ", verse_text)
-                verse_text = verse_text.strip()
-
-                if verse_text:
-                    return verse_text
-                break
-
-        # Final fallback: extract all text within the verse span
-        for fallback_match in VERSE_SPAN_FALLBACK_PATTERN.finditer(content):
-            if int(fallback_match.group(1)) == verse_number:
-                verse_content = fallback_match.group(2).strip()
-                # Remove all HTML tags but keep the text
-                verse_text = HTML_TAG_PATTERN.sub("", verse_content)
-                verse_text = WHITESPACE_PATTERN.sub(" ", verse_text)
-                verse_text = verse_text.strip()
-
-                if verse_text:
-                    return verse_text
-                break
+        for extractor in (
+            self._extract_from_verse_span,
+            self._extract_from_label,
+            self._extract_from_fallback_span,
+        ):
+            verse_text = extractor(content, verse_number)
+            if verse_text:
+                return verse_text
 
         # If nothing works, raise an error
         raise ValueError(f"Verse {verse_number} not found in chapter data")
