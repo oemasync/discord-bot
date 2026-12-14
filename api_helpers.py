@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from typing import Optional
 
@@ -6,10 +7,15 @@ from .async_http_client import aget
 logger = logging.getLogger("red.cogfaithup.api_helpers")
 
 
-async def fetch_json(url: str, timeout: int = 10) -> Optional[dict]:
-    """Fetch JSON data from a URL, return dict or None on error."""
+async def fetch_json(url: str) -> Optional[dict]:
+    """Fetch JSON data from a URL, return dict or None on error.
+
+    Uses a 10-second timeout context manager (the default previously
+    passed as the ``timeout`` argument to ``aget``).
+    """
     try:
-        response = await aget(url, timeout=timeout)
+        async with asyncio.timeout(10):
+            response = await aget(url)
         content_type = response.headers.get("Content-Type", "")
         if response.status_code == 200 and "application/json" in content_type:
             return response.json()

@@ -93,7 +93,6 @@ class YouVersionAuthenticator:
                     "password": self.password,
                 },
                 headers=self.DEFAULT_HEADERS,
-                timeout=10,
             )
 
             if response.status_code != 200:

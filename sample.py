@@ -37,7 +37,7 @@ class MyCog(commands.Cog):
             )
             return
         try:
-            response = await aget(api_url, timeout=10)
+            response = await aget(api_url)
             logger.info(
                 "API call to %s returned status %s", api_url, response.status_code
             )

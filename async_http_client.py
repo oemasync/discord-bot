@@ -5,6 +5,7 @@ Provides a shared httpx.AsyncClient configured with connection pooling
 to reduce overhead of establishing new connections for each request.
 """
 
+import asyncio
 import os
 import logging
 from typing import Optional, Any, Dict
@@ -65,18 +66,16 @@ class AsyncHTTPClient:
         url: str,
         params: Optional[Dict[str, Any]] = None,
         headers: Optional[Dict[str, str]] = None,
-        timeout: Optional[int] = None,
         **kwargs,
     ) -> httpx.Response:
         """Perform an async GET request using the pooled client."""
-        timeout = timeout or TIMEOUT
-        return await self.client.get(
-            url,
-            params=params,
-            headers=headers,
-            timeout=timeout,
-            **kwargs,
-        )
+        async with asyncio.timeout(TIMEOUT):
+            return await self.client.get(
+                url,
+                params=params,
+                headers=headers,
+                **kwargs,
+            )
 
     async def post(
         self,
@@ -84,19 +83,17 @@ class AsyncHTTPClient:
         data: Optional[Any] = None,
         json: Optional[Any] = None,
         headers: Optional[Dict[str, str]] = None,
-        timeout: Optional[int] = None,
         **kwargs,
     ) -> httpx.Response:
         """Perform an async POST request using the pooled client."""
-        timeout = timeout or TIMEOUT
-        return await self.client.post(
-            url,
-            data=data,
-            json=json,
-            headers=headers,
-            timeout=timeout,
-            **kwargs,
-        )
+        async with asyncio.timeout(TIMEOUT):
+            return await self.client.post(
+                url,
+                data=data,
+                json=json,
+                headers=headers,
+                **kwargs,
+            )
 
     async def put(
         self,
@@ -104,35 +101,31 @@ class AsyncHTTPClient:
         data: Optional[Any] = None,
         json: Optional[Any] = None,
         headers: Optional[Dict[str, str]] = None,
-        timeout: Optional[int] = None,
         **kwargs,
     ) -> httpx.Response:
         """Perform an async PUT request using the pooled client."""
-        timeout = timeout or TIMEOUT
-        return await self.client.put(
-            url,
-            data=data,
-            json=json,
-            headers=headers,
-            timeout=timeout,
-            **kwargs,
-        )
+        async with asyncio.timeout(TIMEOUT):
+            return await self.client.put(
+                url,
+                data=data,
+                json=json,
+                headers=headers,
+                **kwargs,
+            )
 
     async def delete(
         self,
         url: str,
         headers: Optional[Dict[str, str]] = None,
-        timeout: Optional[int] = None,
         **kwargs,
     ) -> httpx.Response:
         """Perform an async DELETE request using the pooled client."""
-        timeout = timeout or TIMEOUT
-        return await self.client.delete(
-            url,
-            headers=headers,
-            timeout=timeout,
-            **kwargs,
-        )
+        async with asyncio.timeout(TIMEOUT):
+            return await self.client.delete(
+                url,
+                headers=headers,
+                **kwargs,
+            )
 
     async def request(
         self,
@@ -141,8 +134,8 @@ class AsyncHTTPClient:
         **kwargs,
     ) -> httpx.Response:
         """Perform a generic async request using the pooled client."""
-        timeout = kwargs.pop("timeout", TIMEOUT)
-        return await self.client.request(method, url, timeout=timeout, **kwargs)
+        async with asyncio.timeout(TIMEOUT):
+            return await self.client.request(method, url, **kwargs)
 
     async def close(self) -> None:
         """Close the underlying client."""
